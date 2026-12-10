@@ -7,7 +7,11 @@ use Lle\CredentialBundle\Contracts\CredentialWarmupInterface;
 use Lle\CredentialBundle\Factory\CredentialFactory;
 use Lle\CredentialBundle\Repository\CredentialRepository;
 use Lle\CredentialBundle\Service\CredentialWarmupTrait;
+use Lle\CruditBundle\Contracts\ActionInterface;
 use Lle\CruditBundle\Contracts\CrudConfigInterface;
+use Lle\CruditBundle\Dto\Action\DropdownAction;
+use Lle\CruditBundle\Dto\Action\ListAction;
+use Lle\CruditBundle\Security\DefaultRoleGenerator;
 use Lle\CruditBundle\Dto\Field\Field;
 use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
 
@@ -43,72 +47,31 @@ class CruditCredentialWarmup implements CredentialWarmupInterface
                 $this->createRoleForFields($cruditConfig, $key, $rubrique);
             }
 
-            // Actions Roles
-            foreach ($cruditConfig->getListActions() as $action) {
-                if ($action->getPath()->getRole()) {
-                    $this->checkAndCreateCredential(
-                        $action->getPath()->getRole(),
-                        $rubrique,
-                        $action->getLabel(),
-                        type: $action->isBatch() ? 'credential.action_batch.list' : 'credential.action.list',
-                    );
-                }
+            // Actions Roles: the actions without setRole() have a default role, created like the others
+            $this->createCredentialsForActions(
+                $rubrique,
+                $this->withDefaultRoles($rubrique, $cruditConfig->getListActions()),
+                fn(ActionInterface $action): string => $action instanceof ListAction && $action->isBatch()
+                    ? 'credential.action_batch.list'
+                    : 'credential.action.list',
+            );
+            $this->createCredentialsForActions(
+                $rubrique,
+                $this->withDefaultRoles($rubrique, $cruditConfig->getItemActions()),
+                fn(): string => 'credential.action.item',
+            );
+            $this->createCredentialsForActions(
+                $rubrique,
+                $this->withDefaultRoles($rubrique, $cruditConfig->getShowActions()),
+                fn(): string => 'credential.action.show',
+            );
 
-                if ($action->getRole()) {
-                    $this->checkAndCreateCredential(
-                        $action->getRole(),
-                        $rubrique,
-                        $action->getLabel(),
-                        type: $action->isBatch() ? 'credential.action_batch.list' : 'credential.action.list',
-                    );
-                }
-            }
+            // Tabs Roles: the tabs and their bricks without setRole() have a default role
+            $tabConfig = $cruditConfig->getTabConfig();
+            if ($tabConfig?->getTabs()) {
+                DefaultRoleGenerator::applyToTabConfig($rubrique, $tabConfig);
 
-            // Item Actions Roles
-            foreach ($cruditConfig->getItemActions() as $action) {
-                if ($action->getPath()->getRole()) {
-                    $this->checkAndCreateCredential(
-                        $action->getPath()->getRole(),
-                        $rubrique,
-                        $action->getLabel(),
-                        type: 'credential.action.item',
-                    );
-                }
-
-                if ($action->getRole()) {
-                    $this->checkAndCreateCredential(
-                        $action->getRole(),
-                        $rubrique,
-                        $action->getLabel(),
-                        type: 'credential.action.item',
-                    );
-                }
-            }
-
-            // Show Actions Roles
-            foreach ($cruditConfig->getShowActions() as $action) {
-                if ($action->getPath()->getRole()) {
-                    $this->checkAndCreateCredential(
-                        $action->getPath()->getRole(),
-                        $rubrique,
-                        $action->getLabel(),
-                        type: 'credential.action.show',
-                    );
-                }
-
-                if ($action->getRole()) {
-                    $this->checkAndCreateCredential(
-                        $action->getRole(),
-                        $rubrique,
-                        $action->getLabel(),
-                        type: 'credential.action.show',
-                    );
-                }
-            }
-
-            // Tabs Roles
-            if ($cruditConfig->getTabConfig()?->getTabs()) {
-                foreach ($cruditConfig->getTabConfig()->getTabs() as $tabs) {
+                foreach ($tabConfig->getTabs() as $tabs) {
                     if ($tabs->getRole()) {
                         $this->checkAndCreateCredential(
                             $tabs->getRole(),
@@ -135,6 +98,46 @@ class CruditCredentialWarmup implements CredentialWarmupInterface
                             );
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * Gives their default role to the actions without role (the dropdowns included) and returns them flat.
+     *
+     * @param array<ActionInterface|ActionInterface[]> $actions the actions of a dropdown are grouped
+     * @return ActionInterface[]
+     */
+    private function withDefaultRoles(string $rubrique, array $actions): array
+    {
+        DefaultRoleGenerator::applyToActions($rubrique, $actions);
+
+        $flat = [];
+        foreach ($actions as $action) {
+            if ($action instanceof DropdownAction || is_array($action)) {
+                array_push(
+                    $flat,
+                    ...$this->withDefaultRoles($rubrique, $action instanceof DropdownAction ? $action->getActions() : $action),
+                );
+            } else {
+                $flat[] = $action;
+            }
+        }
+
+        return $flat;
+    }
+
+    /**
+     * @param ActionInterface[] $actions
+     * @param callable(ActionInterface): string $type
+     */
+    private function createCredentialsForActions(string $rubrique, array $actions, callable $type): void
+    {
+        foreach ($actions as $action) {
+            foreach ([$action->getPath()->getRole(), $action->getRole()] as $role) {
+                if ($role) {
+                    $this->checkAndCreateCredential($role, $rubrique, $action->getLabel(), type: $type($action));
                 }
             }
         }
