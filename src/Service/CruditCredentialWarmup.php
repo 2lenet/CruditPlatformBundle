@@ -8,11 +8,12 @@ use Lle\CredentialBundle\Factory\CredentialFactory;
 use Lle\CredentialBundle\Repository\CredentialRepository;
 use Lle\CredentialBundle\Service\CredentialWarmupTrait;
 use Lle\CruditBundle\Contracts\ActionInterface;
+use Lle\CruditBundle\Contracts\BrickConfigInterface;
 use Lle\CruditBundle\Contracts\CrudConfigInterface;
 use Lle\CruditBundle\Dto\Action\DropdownAction;
 use Lle\CruditBundle\Dto\Action\ListAction;
-use Lle\CruditBundle\Security\DefaultRoleGenerator;
 use Lle\CruditBundle\Dto\Field\Field;
+use Lle\CruditBundle\Security\DefaultRoleGenerator;
 use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
 
 class CruditCredentialWarmup implements CredentialWarmupInterface
@@ -66,7 +67,8 @@ class CruditCredentialWarmup implements CredentialWarmupInterface
                 fn(): string => 'credential.action.show',
             );
 
-            // Tabs Roles: the tabs and their bricks without setRole() have a default role
+            // Tabs Roles: the tabs and their bricks without setRole() have a default role.
+            // Limit: the actions added to the bricks of a page (getBrickConfigs()) are not read, see the README.
             $tabConfig = $cruditConfig->getTabConfig();
             if ($tabConfig?->getTabs()) {
                 DefaultRoleGenerator::applyToTabConfig($rubrique, $tabConfig);
@@ -82,18 +84,15 @@ class CruditCredentialWarmup implements CredentialWarmupInterface
                     }
 
                     foreach ($tabs->getBricks() as $brick) {
-                        if ($brick->getRole()) {
-                            /** @var class-string $brickClass */
-                            $brickClass = get_class($brick);
-                            $brickClassPart = explode('\\', $brickClass);
+                        $this->createCredentialsForBrickActions($cruditConfig, $brick);
 
+                        if ($brick->getRole()) {
                             $this->checkAndCreateCredential(
                                 $brick->getRole(),
                                 $rubrique,
                                 $tabs->getLabel(),
                                 type: $brick->getTitle() ?? (
-                                    'credential.'
-                                    . strtolower(str_replace('Config', '', end($brickClassPart)))
+                                    'credential.' . strtolower(DefaultRoleGenerator::brickType($brick))
                                 ),
                             );
                         }
@@ -116,6 +115,10 @@ class CruditCredentialWarmup implements CredentialWarmupInterface
         $flat = [];
         foreach ($actions as $action) {
             if ($action instanceof DropdownAction || is_array($action)) {
+                if ($action instanceof DropdownAction && $action->getRole()) {
+                    $flat[] = $action;
+                }
+
                 array_push(
                     $flat,
                     ...$this->withDefaultRoles($rubrique, $action instanceof DropdownAction ? $action->getActions() : $action),
@@ -129,14 +132,43 @@ class CruditCredentialWarmup implements CredentialWarmupInterface
     }
 
     /**
+     * The actions added to a brick of a tab (list, links, sublist) have a default role too.
+     */
+    private function createCredentialsForBrickActions(CrudConfigInterface $cruditConfig, BrickConfigInterface $brick): void
+    {
+        $rubrique = DefaultRoleGenerator::brickCrudName($cruditConfig, $brick);
+        if (!$rubrique) {
+            return;
+        }
+
+        $this->createCredentialsForActions(
+            $rubrique,
+            $this->withDefaultRoles($rubrique, DefaultRoleGenerator::brickActions($brick)),
+            fn(ActionInterface $action): string => $action instanceof ListAction && $action->isBatch()
+                ? 'credential.action_batch.list'
+                : 'credential.action.item',
+        );
+    }
+
+    /**
      * @param ActionInterface[] $actions
      * @param callable(ActionInterface): string $type
      */
     private function createCredentialsForActions(string $rubrique, array $actions, callable $type): void
     {
         foreach ($actions as $action) {
-            foreach ([$action->getPath()->getRole(), $action->getRole()] as $role) {
-                if ($role) {
+            // a dropdown has no path, only its own role
+            if ($action instanceof DropdownAction) {
+                $roles = [$action->getRole()];
+                $routeRole = null;
+            } else {
+                $roles = [$action->getPath()->getRole(), $action->getRole()];
+                // the role of the route of a crud is created by this crud (createRoleForAction()), not to be overwritten
+                $routeRole = DefaultRoleGenerator::crudRouteRole($this->cruditConfigs, $action->getPath()->getRoute());
+            }
+
+            foreach ($roles as $role) {
+                if ($role && $role !== $routeRole) {
                     $this->checkAndCreateCredential($role, $rubrique, $action->getLabel(), type: $type($action));
                 }
             }
