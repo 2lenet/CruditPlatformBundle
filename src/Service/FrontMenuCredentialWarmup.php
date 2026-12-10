@@ -7,6 +7,7 @@ use Lle\CredentialBundle\Contracts\CredentialWarmupInterface;
 use Lle\CredentialBundle\Factory\CredentialFactory;
 use Lle\CredentialBundle\Repository\CredentialRepository;
 use Lle\CredentialBundle\Service\CredentialWarmupTrait;
+use Lle\CruditBundle\Contracts\LayoutElementInterface;
 use Lle\CruditBundle\Dto\Layout\AbstractLayoutElement;
 use Lle\CruditBundle\Dto\Layout\LinkElement;
 use Lle\CruditBundle\Registry\MenuRegistry;
@@ -29,18 +30,24 @@ class FrontMenuCredentialWarmup implements CredentialWarmupInterface
     public function warmUp(): void
     {
         foreach ($this->menuRegistry->getElements('') as $menuItem) {
-            $this->createCredentialForElement($menuItem, 'credential.menu');
-
-            foreach ($menuItem->getChildren() as $submenuItem) {
-                $this->createCredentialForElement($submenuItem, 'credential.submenu');
-            }
+            $this->createCredentials($menuItem, 'credential.menu');
         }
     }
 
-    private function createCredentialForElement(AbstractLayoutElement $element, string $type): void
+    /** The children are created at every level, the entries of a menu may have more than two. */
+    private function createCredentials(LayoutElementInterface $element, string $type): void
     {
-        // no role of its own (parent of a menu, title, separator...): nothing to grant
-        if (!$element->hasRole()) {
+        $this->createCredentialForElement($element, $type);
+
+        foreach ($element->getChildren() as $child) {
+            $this->createCredentials($child, 'credential.submenu');
+        }
+    }
+
+    private function createCredentialForElement(LayoutElementInterface $element, string $type): void
+    {
+        // no role of its own (parent of a menu, title, separator, element that is not an AbstractLayoutElement...)
+        if (!$element instanceof AbstractLayoutElement || !$element->hasRole()) {
             return;
         }
 
@@ -61,7 +68,7 @@ class FrontMenuCredentialWarmup implements CredentialWarmupInterface
         );
     }
 
-    private function getCrudRouteRole(AbstractLayoutElement $element): ?string
+    private function getCrudRouteRole(LayoutElementInterface $element): ?string
     {
         $route = $element instanceof LinkElement ? $element->getPath()?->getRoute() : null;
 
