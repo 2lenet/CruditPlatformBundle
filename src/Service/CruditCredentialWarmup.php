@@ -111,7 +111,7 @@ class CruditCredentialWarmup implements CredentialWarmupInterface
      */
     private function withDefaultRoles(string $rubrique, array $actions): array
     {
-        DefaultRoleGenerator::applyToActions($rubrique, $actions);
+        DefaultRoleGenerator::applyToActions($rubrique, $actions, $this->cruditConfigs);
 
         $flat = [];
         foreach ($actions as $action) {
